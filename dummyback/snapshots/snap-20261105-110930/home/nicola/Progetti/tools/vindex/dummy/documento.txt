@@ -1,1 +1,0 @@
-File di testo principale per il test di backup di Vindex.
