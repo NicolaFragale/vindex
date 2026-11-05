@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vindex"
+version = "0.1.0"
+description = "Vindex: Garante, protettore, colui che riscatta e rimette in sesto ciò che è stato danneggiato. Backup & Restore tool per Linux (CLI & GTK4)."
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Nicola" }
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: X11 Applications :: GTK",
+]
+dependencies = [
+    "dasbus>=0.8",
+]
+
+[project.scripts]
+vindex = "cli.main:main"
+vindex-daemon = "daemon.service:main"
+vindex-gui = "gui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+

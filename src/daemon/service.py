@@ -1,0 +1,296 @@
+"""D-Bus Service daemon for Vindex backup operations."""
+
+import json
+import logging
+import sys
+from pathlib import Path
+
+# Assicura che src sia nel sys.path
+_src_dir = str(Path(__file__).resolve().parent.parent)
+if _src_dir not in sys.path:
+    sys.path.insert(0, _src_dir)
+
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Optional
+from dasbus.connection import SessionMessageBus
+from dasbus.loop import EventLoop
+from dasbus.server.interface import dbus_interface, dbus_signal
+import dasbus.typing as dt
+from core.config import get_db_path
+from core.db import Database
+from core.engines.base import AbstractBackupEngine
+from core.engines.borg_engine import BorgEngine
+from core.engines.rsync_engine import RsyncEngine
+from core.models import (
+    BackupProgress,
+    BackupState,
+    EngineType,
+    Profile,
+    Snapshot,
+    SnapshotStatus,
+)
+
+logger = logging.getLogger("vindex.daemon")
+
+DBUS_SERVICE_NAME = "org.vindex.BackupService"
+DBUS_OBJECT_PATH = "/org/vindex/BackupService"
+
+
+@dbus_interface(DBUS_SERVICE_NAME)
+class BackupService:
+    """D-Bus interface implementation for Vindex daemon."""
+
+    # D-Bus Signals
+    @dbus_signal
+    def ProgressUpdated(self, progress_pct: dt.Double, current_file: dt.Str, speed: dt.Str, eta: dt.Str):
+        pass
+
+    @dbus_signal
+    def StatusChanged(self, state: dt.Str, message: dt.Str):
+        pass
+
+    @dbus_signal
+    def BackupCompleted(self, snapshot_id: dt.Str, success: dt.Bool, summary: dt.Str):
+        pass
+
+    def __init__(self, db: Optional[Database] = None):
+        self.db = db or Database(get_db_path())
+        self._state = BackupState.IDLE
+        self._current_progress = BackupProgress()
+        self._active_profile_id: str = ""
+        self._current_engine: Optional[AbstractBackupEngine] = None
+        self._worker_thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+
+    def StartBackup(self, profile_id: dt.Str) -> dt.Tuple[dt.Bool, dt.Str]:
+        """D-Bus Method: Start a backup job for profile_id."""
+        with self._lock:
+            if self._state == BackupState.RUNNING:
+                return False, "Un backup è già attualmente in esecuzione."
+
+            profile = self.db.get_profile(profile_id or "default")
+            if not profile:
+                return False, f"Profilo '{profile_id}' non trovato."
+
+            if not profile.destination_path:
+                return False, "Nessun percorso di destinazione configurato nel profilo."
+
+            if profile.engine == EngineType.BORG and not BorgEngine.is_available():
+                return False, "Motore BorgBackup selezionato ma binario 'borg' non installato."
+            elif profile.engine == EngineType.RSYNC and not RsyncEngine.is_available():
+                return False, "Motore rsync selezionato ma binario 'rsync' non installato."
+
+            self._state = BackupState.RUNNING
+            self._active_profile_id = profile.id
+            self._current_progress = BackupProgress()
+
+        # Emit status signal
+        self.StatusChanged.emit("RUNNING", f"Avvio backup per profilo: {profile.name}")
+
+        # Spawn background worker thread
+        self._worker_thread = threading.Thread(
+            target=self._run_backup_job,
+            args=(profile,),
+            daemon=True,
+        )
+        self._worker_thread.start()
+        return True, f"Backup avviato con successo per il profilo '{profile.name}'."
+
+    def CancelBackup(self) -> dt.Tuple[dt.Bool, dt.Str]:
+        """D-Bus Method: Cancel running backup job."""
+        with self._lock:
+            if self._state != BackupState.RUNNING:
+                return False, "Nessun backup in esecuzione da annullare."
+            self._state = BackupState.CANCELLING
+
+        self.StatusChanged.emit("CANCELLING", "Richiesta annullamento in corso...")
+        if self._current_engine:
+            self._current_engine.cancel()
+        return True, "Richiesta di annullamento inviata."
+
+    def GetStatus(self) -> dt.Tuple[dt.Str, dt.Double, dt.Str, dt.Str, dt.Str, dt.Str]:
+        """D-Bus Method: Return current execution status tuple."""
+        with self._lock:
+            return (
+                self._state.value,
+                float(self._current_progress.percentage),
+                str(self._current_progress.current_file),
+                str(self._current_progress.speed),
+                str(self._current_progress.eta),
+                str(self._active_profile_id),
+            )
+
+    def ListProfiles(self) -> dt.Str:
+        """D-Bus Method: Return JSON list of configured profiles."""
+        profiles = self.db.list_profiles()
+        return json.dumps([p.to_dict() for p in profiles])
+
+    def SaveProfile(self, profile_json: dt.Str) -> dt.Tuple[dt.Bool, dt.Str]:
+        """D-Bus Method: Save or update profile from JSON."""
+        try:
+            data = json.loads(profile_json)
+            profile = Profile.from_dict(data)
+            self.db.save_profile(profile)
+            return True, f"Profilo '{profile.name}' salvato con successo."
+        except Exception as ex:
+            return False, f"Errore nel salvataggio profilo: {str(ex)}"
+
+    def ListSnapshots(self, profile_id: dt.Str) -> dt.Str:
+        """D-Bus Method: Return JSON list of snapshots for profile."""
+        snapshots = self.db.list_snapshots(profile_id if profile_id else None)
+        return json.dumps([s.to_dict() for s in snapshots])
+
+    def RestoreSnapshot(
+        self, snapshot_id: dt.Str, target_dir: dt.Str, file_list: dt.List[dt.Str]
+    ) -> dt.Tuple[dt.Bool, dt.Str]:
+        """D-Bus Method: Restore a snapshot to target directory."""
+        snapshot = self.db.get_snapshot(snapshot_id)
+        if not snapshot:
+            msg = f"Snapshot con ID '{snapshot_id}' non trovato."
+            self.db.log(snapshot_id, "ERROR", msg)
+            return False, msg
+
+        if snapshot.status != SnapshotStatus.SUCCESS:
+            msg = f"Impossibile ripristinare uno snapshot con stato '{snapshot.status.value}'."
+            self.db.log(snapshot_id, "ERROR", msg)
+            return False, msg
+
+        if snapshot.engine == EngineType.RSYNC:
+            engine = RsyncEngine()
+        else:
+            engine = BorgEngine()
+
+        if not engine.is_available():
+            msg = f"Motore {snapshot.engine.value} non disponibile per il ripristino."
+            self.db.log(snapshot_id, "ERROR", msg)
+            return False, msg
+
+        self.db.log(snapshot_id, "INFO", f"Avvio ripristino snapshot '{snapshot_id}' verso '{target_dir}'.")
+        success = engine.restore(snapshot, target_dir, file_list)
+        if success:
+            msg = f"Ripristino completato con successo in '{target_dir}'."
+            self.db.log(snapshot_id, "INFO", msg)
+            return True, msg
+        msg = "Ripristino fallito. Controlla i permessi o la directory di destinazione."
+        self.db.log(snapshot_id, "ERROR", msg)
+        return False, msg
+
+    def StopDaemon(self) -> dt.Tuple[dt.Bool, dt.Str]:
+        """D-Bus Method: Gracefully terminate the daemon event loop."""
+        logger.info("Richiesta di arresto demone ricevuta via D-Bus.")
+        def _stop():
+            time.sleep(0.3)
+            if hasattr(self, "_loop") and self._loop:
+                self._loop.quit()
+            else:
+                sys.exit(0)
+        threading.Thread(target=_stop, daemon=True).start()
+        return True, "Demone in fase di arresto."
+
+    def _run_backup_job(self, profile: Profile) -> None:
+        """Worker thread executing the backup."""
+        now_dt = datetime.now()
+        snapshot_id = f"snap-{now_dt.strftime('%Y%m%d-%H%M%S')}"
+
+        self.db.log(
+            snapshot_id,
+            "INFO",
+            f"Avvio backup per profilo '{profile.name}' (motore: {profile.engine.value}) verso '{profile.destination_path}'.",
+        )
+
+        if profile.engine == EngineType.BORG:
+            engine = BorgEngine()
+        else:
+            engine = RsyncEngine()
+
+        with self._lock:
+            self._current_engine = engine
+
+        def progress_cb(prog: BackupProgress):
+            with self._lock:
+                self._current_progress = prog
+            self.ProgressUpdated.emit(
+                float(prog.percentage),
+                str(prog.current_file),
+                str(prog.speed),
+                str(prog.eta),
+            )
+
+        try:
+            snapshot = engine.backup(profile, snapshot_id, progress_cb)
+            self.db.save_snapshot(snapshot)
+
+            success = snapshot.status == SnapshotStatus.SUCCESS
+            summary = (
+                f"Stato: {snapshot.status.value} | "
+                f"File: {snapshot.total_files} | "
+                f"Durata: {snapshot.duration_seconds}s"
+            )
+            if snapshot.error_message:
+                summary += f" | Errore: {snapshot.error_message}"
+
+            self.db.log(
+                snapshot.id,
+                "INFO" if success else "ERROR",
+                f"Backup terminato: {summary}",
+            )
+            self.BackupCompleted.emit(snapshot.id, success, summary)
+        except Exception as ex:
+            logger.exception("Eccezione durante il backup")
+            failed_snap = Snapshot(
+                id=snapshot_id,
+                profile_id=profile.id,
+                engine=profile.engine,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                status=SnapshotStatus.FAILED,
+                error_message=str(ex),
+            )
+            self.db.save_snapshot(failed_snap)
+            self.db.log(
+                snapshot_id,
+                "ERROR",
+                f"Eccezione backup: {str(ex)}",
+            )
+            self.BackupCompleted.emit(snapshot_id, False, str(ex))
+        finally:
+            with self._lock:
+                self._state = BackupState.IDLE
+                self._active_profile_id = ""
+                self._current_engine = None
+                self._current_progress = BackupProgress()
+            self.StatusChanged.emit("IDLE", "In attesa di nuovi comandi.")
+
+
+def run_daemon() -> None:
+    """Starts the D-Bus service and runs the event loop."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] (%(name)s) %(message)s",
+    )
+    logger.info("Avvio di Vindex Backup Service...")
+
+    bus = SessionMessageBus()
+    service = BackupService()
+
+    bus.publish_object(DBUS_OBJECT_PATH, service)
+    bus.register_service(DBUS_SERVICE_NAME)
+
+    logger.info("Vindex D-Bus Service registrato su %s (%s)", DBUS_SERVICE_NAME, DBUS_OBJECT_PATH)
+
+    loop = EventLoop()
+    service._loop = loop
+    try:
+        loop.run()
+    except (KeyboardInterrupt, SystemExit):
+        logger.info("Arresto demone Vindex.")
+
+
+def main() -> None:
+    run_daemon()
+
+
+if __name__ == "__main__":
+    main()
+

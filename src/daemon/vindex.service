@@ -1,0 +1,15 @@
+[Unit]
+Description=Vindex Backup Service Daemon
+Documentation=https://github.com/vindex/vindex
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/vindex-daemon
+Restart=on-failure
+RestartSec=5s
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
+
