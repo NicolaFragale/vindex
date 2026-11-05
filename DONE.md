@@ -73,3 +73,6 @@ Registro delle attività completate nello sviluppo del progetto Vindex.
   - `test_rsync_engine.py`: test su filesystem temporaneo con verifica di inclusione dotfiles, creazione hard-link per file invariati (`st_ino` identico) e permanenza dei file cancellati nello snapshot precedente.
   - `test_daemon_service.py`: ciclo di vita del servizio D-Bus e worker thread.
 - [x] Tutti i 7 test eseguiti e superati con successo (`OK`).
+
+
+

@@ -98,3 +98,7 @@ Elenco dei task pianificati per lo sviluppo di Vindex, organizzati per component
 - [x] Test integrazione chiamate D-Bus tra client e server.
 - [x] Test CLI e interazione terminale.
 
+
+
+
+
