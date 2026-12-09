@@ -1,0 +1,4 @@
+[console_scripts]
+vindex = cli.main:main
+vindex-daemon = daemon.service:main
+vindex-gui = gui.app:main

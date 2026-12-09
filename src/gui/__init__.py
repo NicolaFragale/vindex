@@ -1,2 +1,1 @@
-"""GTK4 / Libadwaita user interface for Vindex."""
-
+"""Pacchetto dell'interfaccia grafica utente GTK4 / Libadwaita per Vindex."""

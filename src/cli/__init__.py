@@ -1,2 +1,1 @@
-"""Command Line Interface for Vindex."""
-
+"""Pacchetto dell'interfaccia a riga di comando (CLI) per Vindex."""

@@ -1,78 +1,64 @@
 # DONE - Vindex Changelog & Attività Completate ✅
 
-Registro delle attività completate nello sviluppo del progetto Vindex.
+Registro storico delle versioni e delle funzionalità completate nello sviluppo di Vindex.
 
 ---
 
-## [2026-11-04] - Rilascio v0.1.0 (Core, Motori, Daemon, CLI e GUI GTK4)
+## [2026-12-09] - Rilascio v0.2.0 (Motore Tar Selettivo ad Albero, Esclusioni Avanzate e Report Log)
+
+### 1. Nuovo Motore `TarEngine` e Formati di Compressione
+- [x] Aggiunti `EngineType.TAR` e `TarCompression` (`gz`, `bz2`, `xz`, `zst`) in `src/core/models.py`.
+- [x] Implementato `TarEngine` (`src/core/engines/tar_engine.py`) con creazione atomica di archivi `.tar.gz`, `.tar.bz2`, `.tar.xz` e `.tar.zst` tramite manifesto `NUL`-delimited (`--no-recursion --null --verbatim-files-from`).
+- [x] Calcolo in tempo reale di percentuale, velocità (`MB/s`), `ETA` e file corrente durante la compressione Tar.
+- [x] Generazione automatica del report finale `<snapshot_id>.log` accanto all'archivio `.tar.*` con riepilogo metriche, rapporto di compressione, registro eventi strutturato ed elenco completo dei rami/file esclusi (`[OFF]`) e inclusi (`[ON]`).
+- [x] Supporto completo al ripristino (`restore`) di archivi Tar da GUI, CLI e servizio D-Bus, oltre all'auto-scoperta su disco in `Database.sync_snapshots_from_disk()`.
+
+### 2. Modello e Interfaccia ad Albero Selettivo Ricorsivo (GTK4 + Libadwaita)
+- [x] Implementato `TarTreeSelection` (`src/core/tar_tree.py`) con caricamento lazy a singolo livello (`os.scandir`) per prestazioni istantanee anche su directory molto grandi.
+- [x] Logica gerarchica bidirezionale degli switch `On/Off` (`Sì`/`No`):
+  - Propagazione ricorsiva padre → figli.
+  - Propagazione figli → padre: il padre rimane `ON` finché almeno un figlio/discendente è `ON` e passa automaticamente a `OFF` quando tutti i figli vengono spenti.
+  - Persistenza completa della selezione ad albero in SQLite e nei file profilo `.json` esportati/importati.
+- [x] Aggiornata `VindexWindow` (`src/gui/app.py`) con:
+  - Voce **Tar Compresso** nel selettore motore + secondo dropdown *Metodo di Compressione Tar*.
+  - Sostituzione dinamica delle cartelle standard/personalizzate con la vista virtualizzata `Gtk.TreeListModel` + `Gtk.ListView` munita di switch `On/Off` (`Sì`/`No`) e pulsanti rapidi `Default`, `Tutti Sì`, `Tutti No`.
+  - Finestra modale integrata per consultare direttamente il report `.log` generato (*Apri Ultimo Log Tar...* e pulsante *Log* nella scheda *Ripristino Snapshot*).
+
+### 3. Esclusioni Predefinite Estese (v3)
+- [x] Impostato `include_hidden = False` di default: file e cartelle nascosti (`.`) esclusi per impostazione predefinita.
+- [x] Rilevamento ed esclusione automatica di default dei collegamenti simbolici (`soft-link`) e fisici (`hard-link` con `st_nlink > 1`).
+- [x] Aggiunte alle esclusioni predefinite (`src/core/config.py`):
+  - `target`, `node_modules`, `tmp`, `temp`, `old`, `bak`, `venv`, `.venv`, `__pycache__`, `build`, `dist`, `out`, `CMakeFiles` e cache di sviluppo;
+  - documenti privati (`doc_privati`, `docs_privati`, `private_docs`, `privati`, `private`, `*doc*privat*`);
+  - copertura `lcov` (`lcov`, `lcov-report`, `htmlcov`, `lcov*`, `*.lcov`);
+  - archivi già compressi (`*.zip`, `*.tar.*`, `*.tgz`, `*.gz`, `*.bz2`, `*.xz`, `*.zst`, `*.7z`, `*.rar`);
+  - file e cartelle `audit*` e Proof-of-Concept (`poc`, `pocs`, `poc_*`, `poc-*`, `poc.*`).
+- [x] Visibilità trasparente nell'albero Tar con etichetta `· escluso di default` e possibilità di riattivazione manuale per singolo elemento.
+
+### 4. Standard di Logging Capillare, Docstring e Test
+- [x] Introdotto `src/core/logger.py` con formato strutturato `YYYY-MM-DD HH:MM:SS LEVEL [Contesto] messaggio`.
+- [x] Implementato sottosistema di localizzazione `src/i18n/` (`I18nManager` + cataloghi JSON condivisi `it.json`, `en.json`) con selettore di lingua dinamico a caldo nella `Adw.HeaderBar` della GUI GTK4.
+- [x] Redatta progettazione architetturale esecutiva per la Web GUI in **Angular + `@nf/tessera`** con server HTTP/WebSocket integrato nel demone (`docs/web_gui_angular_tessera.md`).
+- [x] Documentazione esaustiva in italiano (docstring di moduli, classi, metodi e funzioni + manualistica Markdown aggiornata alla `v0.2.0`).
+- [x] Aggiunti `tests/test_tar_tree.py`, `tests/test_tar_engine.py` e `tests/test_i18n.py` (18/18 test automatici superati).
+
+---
+
+## [2026-11-04] - Rilascio v0.1.0 (Core, Motori Rsync/Borg, Daemon, CLI e GUI GTK4)
 
 ### 1. Documentazione e Fondamenta
 - [x] Scelto e documentato il nome **Vindex** (*Garante, protettore, colui che riscatta e rimette in sesto ciò che è stato danneggiato*).
-- [x] Redatto `README.md` completo di etimologia, panoramica, architettura, dual-engine e quick start.
-- [x] Redatto `INSTALL.md` con prerequisiti distro Linux (Fedora, Debian/Ubuntu, Arch) e configurazione `systemd --user`.
-- [x] Aggiunta licenza GNU General Public License v3.0 in `LICENSE`.
-- [x] Creato `docs/architecture.md` con il diagramma architetturale completo e flusso dati.
-- [x] Creato `docs/dbus_api.md` con la specifica dettagliata dell'interfaccia D-Bus `org.vindex.BackupService` (metodi, segnali, tipi).
-- [x] Creato `docs/engines.md` con analisi approfondita del funzionamento di `rsync` (--link-dest) e `BorgBackup` (FastCDC).
+- [x] Redatti `README.md`, `INSTALL.md`, `LICENSE` (GPL-3.0) e specifiche in `docs/`.
 
 ### 2. Modelli e Database SQLite
-- [x] Implementati modelli dati (`Profile`, `Snapshot`, `BackupProgress`, `EngineType`, `SnapshotStatus`, `BackupState`) in `vindex/core/models.py`.
-- [x] Implementato rilevamento directory utente XDG e default exclude patterns in `vindex/core/config.py`.
-- [x] Implementato storage database SQLite (`~/.local/share/vindex/history.db`) in `vindex/core/db.py` con supporto WAL, migrazioni automatiche e gestione profili/snapshot.
+- [x] Implementati modelli dati (`Profile`, `Snapshot`, `BackupProgress`, `EngineType`, `SnapshotStatus`, `BackupState`).
+- [x] Implementato storage database SQLite (`~/.local/share/vindex/history.db`) con modalità WAL.
 
-### 3. Motori di Backup (Dual-Engine)
-- [x] Interfaccia astratta unificata `AbstractBackupEngine` in `vindex/core/engines/base.py`.
-- [x] Motore `RsyncEngine` (`vindex/core/engines/rsync_engine.py`):
-  - Snapshot incrementali atomici (`.incomplete-snap-*` -> `snap-*`).
-  - Utilizzo di `--link-dest` per deduplicazione trasparente a livello di inode filesystem (spazio aggiuntivo zero per file invariati).
-  - Gestione corretta dei file cancellati nella sorgente (non presenti nel nuovo snapshot, ma preservati negli snapshot precedenti).
-  - Inclusione nativa di file nascosti (dotfiles).
-  - Parser real-time dello stream `--info=progress2`.
-  - Ripristino integrale o selettivo (`restore()`).
-- [x] Motore `BorgEngine` (`vindex/core/engines/borg_engine.py`):
-  - Inizializzazione automatica del repository deduplicato.
-  - Esecuzione `borg create` con parsing in tempo reale dei log JSON di progresso.
-  - Estrazione e ripristino con `borg extract`.
+### 3. Motori di Backup (`RsyncEngine` e `BorgEngine`)
+- [x] Interfaccia astratta unificata `AbstractBackupEngine`.
+- [x] `RsyncEngine` con snapshot incrementali atomici (`--link-dest`) e parser `--info=progress2`.
+- [x] `BorgEngine` con repository deduplicato CDC e stream di avanzamento JSON.
 
-### 4. Demone di Sistema & IPC D-Bus
-- [x] Servizio D-Bus `org.vindex.BackupService` su Session Bus utente (`vindex/daemon/service.py`) con `dasbus`.
-- [x] Metodi D-Bus: `StartBackup`, `CancelBackup`, `GetStatus`, `ListProfiles`, `SaveProfile`, `ListSnapshots`, `RestoreSnapshot`.
-- [x] Segnali D-Bus in tempo reale: `ProgressUpdated`, `StatusChanged`, `BackupCompleted`.
-- [x] Esecuzione asincrona del backup su worker thread (non bloccante per UI e bus).
-- [x] Unit file systemd per utente (`vindex/daemon/vindex.service`).
-
-### 5. Interfaccia a Riga di Comando (CLI)
-- [x] Tool CLI `vindex` in `vindex/cli/main.py`:
-  - `vindex status`: interrogazione D-Bus e fallback locale DB.
-  - `vindex backup start [-p PROFILE] [-w]`: avvio con monitoraggio a barra animata in console.
-  - `vindex backup cancel`: richiesta annullamento pulito.
-  - `vindex snapshots list`: tabella formattata degli snapshot storici.
-  - `vindex profiles list`: visualizzazione dei profili registrati.
-  - `vindex restore -s SNAPSHOT -t TARGET [-f FILES]`: ripristino da terminale.
-  - `vindex daemon run`: esecuzione demone in primo piano per debug.
-
-### 6. Interfaccia Grafica GTK4 + Libadwaita
-- [x] GUI moderna GNOME/Libadwaita in `vindex/gui/app.py`:
-  - `Adw.ApplicationWindow` con `Adw.ToolbarView` e `Adw.ViewSwitcher`.
-  - Scheda Backup:
-    - Selettore del motore (rsync vs BorgBackup) tramite `Adw.ComboRow`.
-    - Switch per cartelle standard XDG (Documenti, Immagini, Video, etc.).
-    - Switch per inclusione file nascosti (dotfiles).
-    - Lista dinamica cartelle personalizzate con selettore `Gtk.FileDialog` e rimozione rapida.
-    - Selettore cartella/disco di destinazione.
-    - Sezione avanzamento in tempo reale con barra `Gtk.ProgressBar`, file corrente, velocità ed ETA.
-    - Pulsante Annulla operativo durante il backup.
-  - Scheda Ripristino:
-    - Esploratore snapshot storici con motore, timestamp, numero file e stato.
-    - Azione di ripristino interattiva con selezione cartella di destinazione.
-
-### 7. Test Suite
-- [x] Suite completa in `tests/` con `unittest`:
-  - `test_models.py`: serializzazione e deserializzazione.
-  - `test_db.py`: inizializzazione tabelle, profili e snapshot.
-  - `test_rsync_engine.py`: test su filesystem temporaneo con verifica di inclusione dotfiles, creazione hard-link per file invariati (`st_ino` identico) e permanenza dei file cancellati nello snapshot precedente.
-  - `test_daemon_service.py`: ciclo di vita del servizio D-Bus e worker thread.
-- [x] Tutti i 7 test eseguiti e superati con successo (`OK`).
-
-
-
+### 4. Demone D-Bus, CLI e GUI GTK4 + Libadwaita
+- [x] Servizio D-Bus `org.vindex.BackupService` su Session Bus utente e unit `vindex.service`.
+- [x] Interfaccia CLI `vindex` e interfaccia grafica `vindex-gui` in GTK4 / Libadwaita.

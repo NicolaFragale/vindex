@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="100%" stop-color="#1c71d8"/>
+    </linearGradient>
+    <linearGradient id="innerGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000" flood-opacity="0.25"/>
+    </filter>
+  </defs>
+
+  <!-- Base Shield Shadow & Shape -->
+  <path d="M 64 10 C 92 10 114 24 114 50 C 114 86 64 118 64 118 C 64 118 14 86 14 50 C 14 24 36 10 64 10 Z"
+        fill="url(#shieldGrad)"
+        filter="url(#shadow)"/>
+
+  <!-- Inner highlight -->
+  <path d="M 64 16 C 88 16 106 28 106 50 C 106 82 64 110 64 110 C 64 110 22 82 22 50 C 22 28 40 16 64 16 Z"
+        fill="url(#innerGrad)"/>
+
+  <!-- Checkmark / V Icon (Vindex) -->
+  <path d="M 44 60 L 58 76 L 86 44"
+        fill="none"
+        stroke="#ffffff"
+        stroke-width="10"
+        stroke-linecap="round"
+        stroke-linejoin="round"/>
+</svg>

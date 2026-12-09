@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Vindex
+Comment=Backup e ripristino sicuro dei dati con rsync e BorgBackup
+Exec=vindex-gui
+Icon=org.vindex.GUI
+Terminal=false
+Type=Application
+Categories=Utility;Archiving;System;
+StartupNotify=true
+StartupWMClass=org.vindex.GUI
+Keywords=backup;restore;rsync;borg;snapshot;vindex;
