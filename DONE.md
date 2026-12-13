@@ -4,6 +4,22 @@ Registro storico delle versioni e delle funzionalità completate nello sviluppo 
 
 ---
 
+## [2026-12-10] - Rilascio v0.3.0 (Web GUI Angular 21 + `@nf/tessera`, Server HTTP/WebSocket Unificato e Auth Argon2id)
+
+### 1. Backend Unificato: `BackupCoordinator`, HTTP REST + WebSocket (`aiohttp`) e Argon2id
+- [x] Estratto `BackupCoordinator` (`src/daemon/coordinator.py`) come facade thread-safe condivisa tra D-Bus (`BackupService`) e Web (`EmbeddedWebServer`), con sincronizzazione eventi in tempo reale tra CLI, GTK4 e Browser.
+- [x] Implementato `EmbeddedWebServer` (`src/daemon/web_server.py`) nel processo `vindex-daemon` su **`http://127.0.0.1:8765/`** (REST `/api/v1/*`, WebSocket `ws://127.0.0.1:8765/ws/v1/events` e serving statico SPA `web/dist/vindex-web/browser`).
+- [x] Implementato modulo di sicurezza `src/daemon/web_auth.py` con hashing **Argon2id**, sessioni `HttpOnly; SameSite=Strict` + token `Bearer`, protezione Origin/CSRF e comandi CLI `vindex web info` e `vindex web set-password`.
+
+### 2. Web Application in Angular 21 + `@nf/tessera` (`web/`)
+- [x] Creato workspace standalone Signals/Zoneless `web/` collegato a `@nf/tessera` (`<tsr-adw-shell>`, `<tsr-daemon-bar>`, `<tsr-view-switcher>`, `<tsr-preferences-page>`, `<tsr-preferences-group>`, `<tsr-job-runner>`, `<tsr-log-console>`, `<tsr-auth-layout>`).
+- [x] Implementati `VindexApiService`, `VindexWsService` (con auto-reconnect esponenziale) e `VindexI18nService` + `VindexTranslatePipe` sui cataloghi JSON condivisi `src/i18n/it.json` ed `en.json`, oltre al selettore per i 4 temi runtime (`light`, `corporate`, `dark`, `ocean-night`).
+- [x] Implementata pagina *Backup & Sorgenti* (`BackupPageComponent`), esploratore directory server-side (`FolderPickerDialogComponent`) e albero selettivo lazy Tar (`TarTreeComponent`).
+- [x] Implementata pagina *Ripristino Snapshot* (`RestorePageComponent`) con ricerca/ordinamento, ripristino guidato e visualizzatore modale dei report `<snapshot_id>.log` (`LogViewerDialogComponent`).
+- [x] Aggiornati `install.sh`, `README.md`, `INSTALL.md` e suite test (`tests/test_web_server.py`, 21/21 test superati).
+
+---
+
 ## [2026-12-09] - Rilascio v0.2.0 (Motore Tar Selettivo ad Albero, Esclusioni Avanzate e Report Log)
 
 ### 1. Nuovo Motore `TarEngine` e Formati di Compressione

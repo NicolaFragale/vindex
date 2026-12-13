@@ -311,7 +311,26 @@ def cmd_logs_list(args: argparse.Namespace) -> int:
 
 
 def cmd_daemon_run(args: argparse.Namespace) -> int:
-    """Avvia il demone D-Bus di Vindex in primo piano nella sessione corrente.
+    """Avvia il demone D-Bus + server Web HTTP/WebSocket di Vindex in primo piano.
+
+    # Parametri
+    - `args`: Argomenti CLI analizzati da `argparse` (`web_host`, `web_port`, `no_web`).
+
+    # Valore di ritorno
+    Codice di uscita `0`.
+    """
+    from daemon.service import run_daemon
+
+    run_daemon(
+        web_host=getattr(args, "web_host", None),
+        web_port=getattr(args, "web_port", None),
+        no_web=bool(getattr(args, "no_web", False)),
+    )
+    return 0
+
+
+def cmd_web_info(args: argparse.Namespace) -> int:
+    """Mostra la configurazione corrente del server Web GUI (URI, porte e stato autenticazione LAN).
 
     # Parametri
     - `args`: Argomenti CLI analizzati da `argparse`.
@@ -320,8 +339,69 @@ def cmd_daemon_run(args: argparse.Namespace) -> int:
     Codice di uscita `0`.
     """
     _ = args
-    from daemon.service import run_daemon
-    run_daemon()
+    from daemon.web_auth import get_daemon_config_path, load_web_daemon_config
+
+    cfg = load_web_daemon_config()
+    cfg_path = get_daemon_config_path()
+    base_url = f"http://{cfg.host}:{cfg.port}"
+    ws_url = f"ws://{cfg.host}:{cfg.port}/ws/v1/events"
+    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    print(f" 🌐 Vindex v{APP_VERSION} — Configurazione Web GUI (Angular + @nf/tessera)")
+    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+    print(f"Server Web Abilitato:  {'Sì' if cfg.enabled else 'No'}")
+    print(f"URI Web GUI (SPA):     {base_url}/")
+    print(f"URI Base REST API:     {base_url}/api/v1")
+    print(f"URI Stream WebSocket:  {ws_url}")
+    print(f"Autenticazione LAN:    {'ATTIVA (Argon2id)' if cfg.effective_auth_required else 'Disattivata (solo loopback locale)'}")
+    print(f"Utente Web:            {cfg.username}")
+    print(f"Password Configurata:  {'Sì' if bool(cfg.password_hash) else 'No'}")
+    print(f"File Configurazione:   {cfg_path}")
+    return 0
+
+
+def cmd_web_set_password(args: argparse.Namespace) -> int:
+    """Configura in `daemon.json` l'hash Argon2id, l'utente e il binding host/porta per la Web GUI.
+
+    # Parametri
+    - `args`: Namespace con `username`, `password`, `host`, `port` e `require_auth`.
+
+    # Valore di ritorno
+    `0` in caso di salvataggio riuscito, `1` in caso di validazione fallita.
+    """
+    import getpass
+    from daemon.web_auth import (
+        hash_password_argon2id,
+        load_web_daemon_config,
+        save_web_daemon_config,
+    )
+
+    cfg = load_web_daemon_config()
+    if args.username:
+        cfg.username = args.username.strip()
+    if args.host:
+        cfg.host = args.host.strip()
+    if args.port:
+        cfg.port = int(args.port)
+    if args.require_auth is not None:
+        cfg.require_auth = bool(args.require_auth)
+
+    pwd = args.password
+    if not pwd:
+        pwd = getpass.getpass(f"Nuova password Web per '{cfg.username}' (min. 8 caratteri): ")
+        confirm = getpass.getpass("Conferma password: ")
+        if pwd != confirm:
+            print("❌ Le password non coincidono.")
+            return 1
+
+    if len(pwd) < 8:
+        print("❌ La password deve contenere almeno 8 caratteri.")
+        return 1
+
+    cfg.password_hash = hash_password_argon2id(pwd)
+    saved_path = save_web_daemon_config(cfg)
+    print(f"✅ Credenziali Argon2id e configurazione Web salvate in '{saved_path}'.")
+    print(f"   URI attivo al prossimo riavvio del demone: http://{cfg.host}:{cfg.port}/")
+    print("   Riavvia il servizio con: systemctl --user restart vindex.service")
     return 0
 
 
@@ -397,8 +477,33 @@ def main() -> None:
     # daemon
     p_daemon = subparsers.add_parser("daemon", help="Gestione demone in primo piano")
     daemon_sub = p_daemon.add_subparsers(dest="daemon_action")
-    p_drun = daemon_sub.add_parser("run", help="Esegui il demone D-Bus in primo piano")
+    p_drun = daemon_sub.add_parser("run", help="Esegui il demone D-Bus + Web GUI in primo piano")
+    p_drun.add_argument("--web-host", default=None, help="Host HTTP per Web GUI (default: 127.0.0.1)")
+    p_drun.add_argument("--web-port", type=int, default=None, help="Porta TCP per Web GUI (default: 8765)")
+    p_drun.add_argument("--no-web", action="store_true", help="Disabilita il server HTTP/WebSocket")
     p_drun.set_defaults(func=cmd_daemon_run)
+
+    # web
+    p_web = subparsers.add_parser("web", help="Configurazione Web GUI (URI, porte e autenticazione Argon2id LAN)")
+    web_sub = p_web.add_subparsers(dest="web_action")
+    p_winfo = web_sub.add_parser("info", help="Mostra URI, porte e stato autenticazione Web GUI")
+    p_winfo.set_defaults(func=cmd_web_info)
+    p_wpwd = web_sub.add_parser(
+        "set-password",
+        help="Imposta password Argon2id e binding host/porta per accesso Web/LAN",
+    )
+    p_wpwd.add_argument("--username", "-u", default="", help="Username per login Web")
+    p_wpwd.add_argument("--password", "-P", default="", help="Password (se omessa viene chiesta in modo sicuro)")
+    p_wpwd.add_argument("--host", default="", help="Host di binding (es. 127.0.0.1 o 0.0.0.0 per LAN)")
+    p_wpwd.add_argument("--port", type=int, default=0, help="Porta TCP del server Web (default: 8765)")
+    p_wpwd.add_argument(
+        "--require-auth",
+        dest="require_auth",
+        action="store_true",
+        default=None,
+        help="Forza autenticazione Argon2id anche su loopback 127.0.0.1",
+    )
+    p_wpwd.set_defaults(func=cmd_web_set_password)
 
     args = parser.parse_args()
     if hasattr(args, "func"):

@@ -35,6 +35,19 @@ class TarCompression(str, Enum):
     ZST = "zst"
 
 
+class BorgCompression(str, Enum):
+    """Modalità di compressione supportate dal motore `EngineType.BORG`."""
+
+    #: Selezione automatica veloce LZ4 (default Borg, ideale per uso generale).
+    AUTO_LZ4 = "auto,lz4"
+    #: Nessuna compressione (ideale per modelli AI `.gguf`/`.safetensors`, video e archivi già compressi).
+    NONE = "none"
+    #: Compressione Zstandard bilanciata (buon rapporto compressione/velocità).
+    ZSTD = "zstd"
+    #: Compressione automatica Zstandard (comprime solo blocchi comprimibili).
+    AUTO_ZSTD = "auto,zstd"
+
+
 class BackupState(str, Enum):
     """Stati operativi del servizio di esecuzione dei backup."""
 
@@ -53,6 +66,8 @@ class SnapshotStatus(str, Enum):
 
     #: Snapshot completato e verificato con successo.
     SUCCESS = "SUCCESS"
+    #: Snapshot completato con avvisi o trasferimento parziale (es. rsync codice 23/24 o borg codice 1).
+    PARTIAL = "PARTIAL"
     #: Snapshot interrotto a causa di un errore.
     FAILED = "FAILED"
     #: Snapshot annullato volontariamente dall'utente.

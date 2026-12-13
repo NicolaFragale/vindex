@@ -1,0 +1,23 @@
+/**
+ * Foglio di stile globale per la Web GUI di Vindex.
+ * Importa i Design Token proprietari di `@nf/tessera` (`light`, `corporate`, `dark`, `ocean-night`)
+ * senza alcuna dipendenza CSS esterna.
+ */
+@forward '../../../tessera/src/styles/tokens';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--tsr-bg-app);
+  color: var(--tsr-text-primary);
+  font-family: var(--tsr-font-sans);
+  -webkit-font-smoothing: antialiased;
+}

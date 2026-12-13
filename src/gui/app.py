@@ -35,8 +35,9 @@ from core.db import Database
 from core.engines.borg_engine import BorgEngine
 from core.engines.rsync_engine import RsyncEngine
 from core.engines.tar_engine import TarEngine, format_human_bytes
+from core.filesystem import analyze_destination
 from core.logger import log_event
-from core.models import EngineType, Profile, Snapshot, SnapshotStatus, TarCompression
+from core.models import BorgCompression, EngineType, Profile, Snapshot, SnapshotStatus, TarCompression
 from core.tar_tree import TarTreeSelection
 from daemon.service import DBUS_OBJECT_PATH, DBUS_SERVICE_NAME
 from i18n import get_i18n, t
@@ -47,6 +48,14 @@ TAR_COMPRESSION_CODES: List[str] = [
     TarCompression.BZ2.value,
     TarCompression.XZ.value,
     TarCompression.ZST.value,
+]
+
+#: Codici ordinati dei metodi di compressione BorgBackup disponibili nel selettore GUI.
+BORG_COMPRESSION_CODES: List[str] = [
+    BorgCompression.AUTO_LZ4.value,
+    BorgCompression.NONE.value,
+    BorgCompression.ZSTD.value,
+    BorgCompression.AUTO_ZSTD.value,
 ]
 
 
@@ -659,6 +668,14 @@ class VindexWindow(Adw.ApplicationWindow):
         self.tar_compression_combo.set_visible(False)
         self.engine_group.add(self.tar_compression_combo)
 
+        self.borg_compression_combo = Adw.ComboRow()
+        self.borg_compression_combo.set_title(t("engine.borg_comp_row"))
+        self.borg_compression_combo.set_subtitle(t("engine.borg_comp_sub"))
+        self.borg_compression_combo.set_model(self._build_borg_compression_string_list())
+        self.borg_compression_combo.connect("notify::selected", self._on_borg_compression_changed)
+        self.borg_compression_combo.set_visible(False)
+        self.engine_group.add(self.borg_compression_combo)
+
         prefs_page.add(self.engine_group)
 
         # Gruppo 2A: Directory Standard della Home (visibile per rsync / Borg)
@@ -724,6 +741,14 @@ class VindexWindow(Adw.ApplicationWindow):
         self.change_dest_btn.connect("clicked", self._on_change_destination)
         self.dest_row.add_suffix(self.change_dest_btn)
         self.dest_group.add(self.dest_row)
+
+        self.dest_fs_warning_row = Adw.ActionRow()
+        self.dest_fs_warning_row.set_title("")
+        self.dest_fs_warning_row.set_subtitle("")
+        self.dest_fs_warning_row.add_prefix(Gtk.Image.new_from_icon_name("dialog-warning-symbolic"))
+        self.dest_fs_warning_row.add_css_class("warning")
+        self.dest_fs_warning_row.set_visible(False)
+        self.dest_group.add(self.dest_fs_warning_row)
 
         prefs_page.add(self.dest_group)
 
@@ -1501,10 +1526,89 @@ class VindexWindow(Adw.ApplicationWindow):
         Nessun valore di ritorno.
         """
         is_tar = self.profile.engine == EngineType.TAR
+        is_borg = self.profile.engine == EngineType.BORG
         self.tar_compression_combo.set_visible(is_tar)
+        self.borg_compression_combo.set_visible(is_borg)
+        if is_borg:
+            cur_borg_comp = str(self.profile.options.get("borg_compression", BorgCompression.AUTO_LZ4.value))
+            idx = BORG_COMPRESSION_CODES.index(cur_borg_comp) if cur_borg_comp in BORG_COMPRESSION_CODES else 0
+            self.borg_compression_combo.set_selected(idx)
         self.tar_tree_group.set_visible(is_tar)
         self.std_group.set_visible(not is_tar)
         self.custom_group.set_visible(not is_tar)
+        self._refresh_destination_fs_warning()
+
+    def _build_borg_compression_string_list(self) -> Gtk.StringList:
+        """Costruisce il modello `Gtk.StringList` localizzato per la compressione BorgBackup.
+
+        # Parametri
+        Nessun parametro richiesto.
+
+        # Valore di ritorno
+        `Gtk.StringList` ordinata coerentemente con `BORG_COMPRESSION_CODES`.
+        """
+        labels = [
+            t("engine.borg_comp_auto_lz4"),
+            t("engine.borg_comp_none"),
+            t("engine.borg_comp_zstd"),
+            t("engine.borg_comp_auto_zstd"),
+        ]
+        return Gtk.StringList.new(labels)
+
+    def _on_borg_compression_changed(self, _widget: GObject.Object, _pspec: GObject.ParamSpec) -> None:
+        """Salva la modalità di compressione BorgBackup selezionata nelle opzioni del profilo.
+
+        # Parametri
+        - `_widget`: `Adw.ComboRow` della compressione Borg.
+        - `_pspec`: Specifica della proprietà `selected`.
+
+        # Valore di ritorno
+        Nessun valore di ritorno.
+        """
+        if getattr(self, "_is_loading_profile", False):
+            return
+        idx = self.borg_compression_combo.get_selected()
+        if 0 <= idx < len(BORG_COMPRESSION_CODES):
+            comp = BORG_COMPRESSION_CODES[idx]
+            self.profile.options["borg_compression"] = comp
+            self._save_profile()
+            self.append_log(
+                f"Compressione BorgBackup impostata su: '{comp}'.",
+                level="INFO",
+                context="VindexWindow._on_borg_compression_changed",
+            )
+
+    def _refresh_destination_fs_warning(self) -> None:
+        """Analizza il filesystem di destinazione corrente e aggiorna il banner di avviso nella GUI.
+
+        # Parametri
+        Nessun parametro richiesto.
+
+        # Valore di ritorno
+        Nessun valore di ritorno.
+        """
+        dest = (self.profile.destination_path or "").strip()
+        if not dest:
+            self.dest_fs_warning_row.set_visible(False)
+            return
+        try:
+            analysis = analyze_destination(
+                destination_path=dest,
+                engine=self.profile.engine,
+                source_paths=self.profile.source_paths,
+                check_oversized=False,
+            )
+            if analysis.warnings:
+                self.dest_fs_warning_row.set_title(
+                    t("destination.fs_warning_title", fstype=analysis.fstype)
+                )
+                self.dest_fs_warning_row.set_subtitle(" ".join(analysis.warnings))
+                self.dest_fs_warning_row.set_visible(True)
+            else:
+                self.dest_fs_warning_row.set_visible(False)
+        except Exception as ex:
+            log_event("WARNING", "VindexWindow._refresh_destination_fs_warning", f"Analisi filesystem fallita: {ex}")
+            self.dest_fs_warning_row.set_visible(False)
 
     def _format_size(self, num_bytes: int) -> str:
         """Formatta un conteggio in byte in stringa leggibile per le etichette della GUI.
@@ -1901,6 +2005,7 @@ class VindexWindow(Adw.ApplicationWindow):
                 path = folder.get_path()
                 if path:
                     self.dest_row.set_subtitle(path)
+                    self._refresh_destination_fs_warning()
                     self.profile.destination_path = path
                     self.append_log(
                         f"Nuova destinazione backup configurata: {path}",
@@ -2433,6 +2538,16 @@ class VindexWindow(Adw.ApplicationWindow):
                     level="INFO",
                     context="VindexWindow._handle_backup_finished_ui",
                 )
+        elif latest and latest.status == SnapshotStatus.PARTIAL:
+            self.status_label.set_text(t("progress.status_partial"))
+            self.progress_bar.set_fraction(1.0)
+            self.progress_bar.set_text(t("progress.bar_partial"))
+            self.append_log(
+                f"Backup '{latest.id}' completato con avvisi ({latest.total_files} file): "
+                f"{latest.error_message or 'alcuni file sono stati saltati'}.",
+                level="WARNING",
+                context="VindexWindow._handle_backup_finished_ui",
+            )
         elif latest and latest.status == SnapshotStatus.CANCELLED:
             self.status_label.set_text(t("progress.status_cancelled"))
             self.progress_bar.set_fraction(0.0)

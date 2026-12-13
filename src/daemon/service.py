@@ -1,5 +1,12 @@
-"""Servizio Demone D-Bus per l'esecuzione in background delle operazioni di backup Vindex."""
+"""Servizio Demone unificato (D-Bus + HTTP REST / WebSocket) per Vindex.
 
+Pubblica l'interfaccia D-Bus `org.vindex.BackupService` sul Session Bus utente (per
+`vindex-gui` GTK4 e CLI `vindex`) e avvia contestualmente nello stesso processo
+`EmbeddedWebServer` (`aiohttp`, default `http://127.0.0.1:8765`), condividendo
+l'unica istanza thread-safe `BackupCoordinator`.
+"""
+
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -11,27 +18,18 @@ if _src_dir not in sys.path:
 
 import threading
 import time
-from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Dict, Optional
 from dasbus.connection import SessionMessageBus
 from dasbus.loop import EventLoop
 from dasbus.server.interface import dbus_interface, dbus_signal
 import dasbus.typing as dt
 from core.config import get_db_path
 from core.db import Database
-from core.engines.base import AbstractBackupEngine
-from core.engines.borg_engine import BorgEngine
-from core.engines.rsync_engine import RsyncEngine
-from core.engines.tar_engine import TarEngine
 from core.logger import log_event
-from core.models import (
-    BackupProgress,
-    BackupState,
-    EngineType,
-    Profile,
-    Snapshot,
-    SnapshotStatus,
-)
+from core.models import Profile
+from daemon.coordinator import BackupCoordinator
+from daemon.web_auth import load_web_daemon_config
+from daemon.web_server import EmbeddedWebServer
 
 #: Nome del servizio registrato sul Session Bus D-Bus.
 DBUS_SERVICE_NAME: str = "org.vindex.BackupService"
@@ -40,25 +38,9 @@ DBUS_SERVICE_NAME: str = "org.vindex.BackupService"
 DBUS_OBJECT_PATH: str = "/org/vindex/BackupService"
 
 
-def _instantiate_engine(engine_type: EngineType) -> AbstractBackupEngine:
-    """Istanzia il motore di backup corrispondente al tipo richiesto.
-
-    # Parametri
-    - `engine_type`: Valore `EngineType` del profilo o dello snapshot.
-
-    # Valore di ritorno
-    Istanza concreta di `AbstractBackupEngine` (`RsyncEngine`, `BorgEngine` o `TarEngine`).
-    """
-    if engine_type == EngineType.BORG:
-        return BorgEngine()
-    if engine_type == EngineType.TAR:
-        return TarEngine()
-    return RsyncEngine()
-
-
 @dbus_interface(DBUS_SERVICE_NAME)
 class BackupService:
-    """Implementazione dell'interfaccia D-Bus per il demone di backup Vindex."""
+    """Adattatore D-Bus `org.vindex.BackupService` delegato a `BackupCoordinator`."""
 
     @dbus_signal
     def ProgressUpdated(
@@ -95,23 +77,63 @@ class BackupService:
         """
         pass
 
-    def __init__(self, db: Optional[Database] = None) -> None:
-        """Inizializza lo stato interno e il riferimento al database SQLite del servizio.
+    def __init__(
+        self,
+        db: Optional[Database] = None,
+        coordinator: Optional[BackupCoordinator] = None,
+    ) -> None:
+        """Inizializza l'adattatore D-Bus collegandolo al `BackupCoordinator` condiviso.
 
         # Parametri
-        - `db`: Istanza `Database` opzionale (utile per iniezione nei test automatici).
+        - `db`: Istanza `Database` opzionale (retrocompatibilità con i test esistenti).
+        - `coordinator`: Istanza `BackupCoordinator` opzionale condivisa con il server Web.
         """
-        self.db: Database = db or Database(get_db_path())
-        self._state: BackupState = BackupState.IDLE
-        self._current_progress: BackupProgress = BackupProgress()
-        self._active_profile_id: str = ""
-        self._current_engine: Optional[AbstractBackupEngine] = None
-        self._worker_thread: Optional[threading.Thread] = None
-        self._lock = threading.Lock()
+        if coordinator is not None:
+            self.coordinator: BackupCoordinator = coordinator
+        else:
+            effective_db = db or Database(get_db_path())
+            self.coordinator = BackupCoordinator(db=effective_db)
+
+        self.db: Database = self.coordinator.db
         self._loop: Optional[EventLoop] = None
+        self.coordinator.subscribe(self._on_coordinator_event)
+
+    @property
+    def _worker_thread(self) -> Optional[threading.Thread]:
+        """Espone il riferimento al worker thread attivo del coordinatore (compatibilità test)."""
+        return self.coordinator._worker_thread
+
+    def _on_coordinator_event(self, event_type: str, payload: Dict[str, Any]) -> None:
+        """Traduce gli eventi interni del `BackupCoordinator` nei segnali D-Bus corrispondenti.
+
+        # Parametri
+        - `event_type`: Tipo di evento emesso dal coordinatore.
+        - `payload`: Dizionario dati dell'evento.
+
+        # Valore di ritorno
+        Nessun valore di ritorno.
+        """
+        if event_type == "progress_updated":
+            self.ProgressUpdated.emit(
+                float(payload.get("percentage", 0.0)),
+                str(payload.get("current_file", "")),
+                str(payload.get("speed", "")),
+                str(payload.get("eta", "")),
+            )
+        elif event_type == "status_changed":
+            self.StatusChanged.emit(
+                str(payload.get("state", "IDLE")),
+                str(payload.get("message", "")),
+            )
+        elif event_type == "backup_completed":
+            self.BackupCompleted.emit(
+                str(payload.get("snapshot_id", "")),
+                bool(payload.get("success", False)),
+                str(payload.get("summary", "")),
+            )
 
     def StartBackup(self, profile_id: dt.Str) -> dt.Tuple[dt.Bool, dt.Str]:
-        """Metodo D-Bus: valida il profilo e avvia in un worker thread una sessione di backup.
+        """Metodo D-Bus: valida il profilo e avvia una sessione di backup tramite il coordinatore.
 
         # Parametri
         - `profile_id`: ID del profilo da eseguire (`"default"` se vuoto).
@@ -119,60 +141,7 @@ class BackupService:
         # Valore di ritorno
         Tupla `(avviato_con_successo, messaggio_descrittivo)`.
         """
-        with self._lock:
-            if self._state == BackupState.RUNNING:
-                msg = "Un backup è già attualmente in esecuzione."
-                log_event("WARNING", "BackupService.StartBackup", msg)
-                return False, msg
-
-            profile = self.db.get_profile(profile_id or "default")
-            if not profile:
-                msg = f"Profilo '{profile_id}' non trovato."
-                log_event("ERROR", "BackupService.StartBackup", msg)
-                return False, msg
-
-            if not profile.destination_path:
-                msg = "Nessun percorso di destinazione configurato nel profilo."
-                log_event("ERROR", "BackupService.StartBackup", msg)
-                return False, msg
-
-            if profile.engine == EngineType.BORG and not BorgEngine.is_available():
-                msg = "Motore BorgBackup selezionato ma binario 'borg' non installato."
-                log_event("ERROR", "BackupService.StartBackup", msg)
-                return False, msg
-            elif profile.engine == EngineType.RSYNC and not RsyncEngine.is_available():
-                msg = "Motore rsync selezionato ma binario 'rsync' non installato."
-                log_event("ERROR", "BackupService.StartBackup", msg)
-                return False, msg
-            elif profile.engine == EngineType.TAR:
-                comp_code, _, _, comp_bin = TarEngine.get_compression_spec(profile)
-                if not TarEngine.is_available():
-                    msg = "Motore Tar selezionato ma binario 'tar' non installato."
-                    log_event("ERROR", "BackupService.StartBackup", msg)
-                    return False, msg
-                if not TarEngine.is_compression_available(comp_code):
-                    msg = f"Compressore '{comp_bin}' richiesto per 'tar.{comp_code}' non installato."
-                    log_event("ERROR", "BackupService.StartBackup", msg)
-                    return False, msg
-
-            self._state = BackupState.RUNNING
-            self._active_profile_id = profile.id
-            self._current_progress = BackupProgress()
-
-        log_event(
-            "INFO",
-            "BackupService.StartBackup",
-            f"Avvio worker thread di backup per profilo '{profile.name}' (motore={profile.engine.value}).",
-        )
-        self.StatusChanged.emit("RUNNING", f"Avvio backup per profilo: {profile.name}")
-
-        self._worker_thread = threading.Thread(
-            target=self._run_backup_job,
-            args=(profile,),
-            daemon=True,
-        )
-        self._worker_thread.start()
-        return True, f"Backup avviato con successo per il profilo '{profile.name}'."
+        return self.coordinator.start_backup(profile_id)
 
     def CancelBackup(self) -> dt.Tuple[dt.Bool, dt.Str]:
         """Metodo D-Bus: richiede l'interruzione immediata del backup attualmente in corso.
@@ -183,16 +152,7 @@ class BackupService:
         # Valore di ritorno
         Tupla `(richiesta_accettata, messaggio_descrittivo)`.
         """
-        with self._lock:
-            if self._state != BackupState.RUNNING:
-                return False, "Nessun backup in esecuzione da annullare."
-            self._state = BackupState.CANCELLING
-
-        log_event("WARNING", "BackupService.CancelBackup", "Richiesta annullamento backup inviata al motore.")
-        self.StatusChanged.emit("CANCELLING", "Richiesta annullamento in corso...")
-        if self._current_engine:
-            self._current_engine.cancel()
-        return True, "Richiesta di annullamento inviata."
+        return self.coordinator.cancel_backup()
 
     def GetStatus(self) -> dt.Tuple[dt.Str, dt.Double, dt.Str, dt.Str, dt.Str, dt.Str]:
         """Metodo D-Bus: restituisce una fotografia istantanea dello stato e avanzamento.
@@ -203,15 +163,7 @@ class BackupService:
         # Valore di ritorno
         Tupla `(stato, percentuale, file_corrente, velocita, eta, id_profilo_attivo)`.
         """
-        with self._lock:
-            return (
-                self._state.value,
-                float(self._current_progress.percentage),
-                str(self._current_progress.current_file),
-                str(self._current_progress.speed),
-                str(self._current_progress.eta),
-                str(self._active_profile_id),
-            )
+        return self.coordinator.get_status_tuple()
 
     def ListProfiles(self) -> dt.Str:
         """Metodo D-Bus: elenca tutti i profili salvati serializzati in formato JSON.
@@ -222,7 +174,7 @@ class BackupService:
         # Valore di ritorno
         Stringa JSON contenente la lista dei profili.
         """
-        profiles = self.db.list_profiles()
+        profiles = self.coordinator.list_profiles()
         return json.dumps([p.to_dict() for p in profiles])
 
     def SaveProfile(self, profile_json: dt.Str) -> dt.Tuple[dt.Bool, dt.Str]:
@@ -237,9 +189,7 @@ class BackupService:
         try:
             data = json.loads(profile_json)
             profile = Profile.from_dict(data)
-            self.db.save_profile(profile)
-            log_event("INFO", "BackupService.SaveProfile", f"Profilo '{profile.id}' salvato via D-Bus.")
-            return True, f"Profilo '{profile.name}' salvato con successo."
+            return self.coordinator.save_profile(profile, source_channel="D-Bus")
         except Exception as ex:
             log_event("ERROR", "BackupService.SaveProfile", f"Errore salvataggio profilo via D-Bus: {ex}")
             return False, f"Errore nel salvataggio profilo: {str(ex)}"
@@ -253,7 +203,7 @@ class BackupService:
         # Valore di ritorno
         Stringa JSON con la lista degli snapshot.
         """
-        snapshots = self.db.list_snapshots(profile_id if profile_id else None)
+        snapshots = self.coordinator.list_snapshots(profile_id if profile_id else None)
         return json.dumps([s.to_dict() for s in snapshots])
 
     def RestoreSnapshot(
@@ -269,44 +219,11 @@ class BackupService:
         # Valore di ritorno
         Tupla `(esito_ripristino, messaggio_descrittivo)`.
         """
-        snapshot = self.db.get_snapshot(snapshot_id)
-        if not snapshot:
-            msg = f"Snapshot con ID '{snapshot_id}' non trovato."
-            log_event("ERROR", "BackupService.RestoreSnapshot", msg)
-            self.db.log(snapshot_id, "ERROR", msg)
-            return False, msg
-
-        if snapshot.status != SnapshotStatus.SUCCESS:
-            msg = f"Impossibile ripristinare uno snapshot con stato '{snapshot.status.value}'."
-            log_event("ERROR", "BackupService.RestoreSnapshot", msg)
-            self.db.log(snapshot_id, "ERROR", msg)
-            return False, msg
-
-        engine = _instantiate_engine(snapshot.engine)
-        if not engine.is_available():
-            msg = f"Motore {snapshot.engine.value} non disponibile per il ripristino."
-            log_event("ERROR", "BackupService.RestoreSnapshot", msg)
-            self.db.log(snapshot_id, "ERROR", msg)
-            return False, msg
-
-        start_msg = log_event(
-            "INFO",
-            "BackupService.RestoreSnapshot",
-            f"Avvio ripristino snapshot '{snapshot_id}' [{snapshot.engine.value}] verso '{target_dir}'.",
+        return self.coordinator.restore_snapshot(
+            snapshot_id=snapshot_id,
+            target_dir=target_dir,
+            file_list=list(file_list) if file_list else None,
         )
-        self.db.log(snapshot_id, "INFO", start_msg)
-
-        success = engine.restore(snapshot, target_dir, list(file_list) if file_list else None)
-        if success:
-            ok_msg = f"Ripristino completato con successo in '{target_dir}'."
-            formatted = log_event("INFO", "BackupService.RestoreSnapshot", ok_msg)
-            self.db.log(snapshot_id, "INFO", formatted)
-            return True, ok_msg
-
-        err_msg = "Ripristino fallito. Controlla i permessi o l'integrità dell'archivio."
-        formatted_err = log_event("ERROR", "BackupService.RestoreSnapshot", err_msg)
-        self.db.log(snapshot_id, "ERROR", formatted_err)
-        return False, err_msg
 
     def StopDaemon(self) -> dt.Tuple[dt.Bool, dt.Str]:
         """Metodo D-Bus: arresta in modo pulito il ciclo di eventi del demone Vindex.
@@ -317,144 +234,138 @@ class BackupService:
         # Valore di ritorno
         Tupla `(True, messaggio_arresto)`.
         """
-        log_event("INFO", "BackupService.StopDaemon", "Richiesta di arresto demone ricevuta via D-Bus.")
-
-        def _stop() -> None:
-            """Thread ausiliario che chiude l'EventLoop dopo l'invio della risposta D-Bus."""
-            time.sleep(0.3)
-            if self._loop is not None:
-                self._loop.quit()
-            else:
-                sys.exit(0)
-
-        threading.Thread(target=_stop, daemon=True).start()
-        return True, "Demone in fase di arresto."
-
-    def _run_backup_job(self, profile: Profile) -> None:
-        """Esegue l'operazione di backup in background e aggiorna database e segnali D-Bus.
-
-        # Parametri
-        - `profile`: Oggetto `Profile` da eseguire.
-
-        # Valore di ritorno
-        Nessun valore di ritorno.
-        """
-        now_dt = datetime.now()
-        snapshot_id = f"snap-{now_dt.strftime('%Y%m%d-%H%M%S')}"
-
-        init_line = log_event(
-            "INFO",
-            "BackupService._run_backup_job",
-            f"Avvio backup '{snapshot_id}' per profilo '{profile.name}' "
-            f"(motore: {profile.engine.value}) verso '{profile.destination_path}'.",
-        )
-        self.db.log(snapshot_id, "INFO", init_line)
-
-        engine = _instantiate_engine(profile.engine)
-        with self._lock:
-            self._current_engine = engine
-
-        def progress_cb(prog: BackupProgress) -> None:
-            """Callback interna di inoltro avanzamento verso stato condiviso e segnale D-Bus."""
-            with self._lock:
-                self._current_progress = prog
-            self.ProgressUpdated.emit(
-                float(prog.percentage),
-                str(prog.current_file),
-                str(prog.speed),
-                str(prog.eta),
-            )
-
-        try:
-            snapshot = engine.backup(profile, snapshot_id, progress_cb)
-            self.db.save_snapshot(snapshot)
-
-            success = snapshot.status == SnapshotStatus.SUCCESS
-            summary = (
-                f"Stato: {snapshot.status.value} | "
-                f"File: {snapshot.total_files} | "
-                f"Durata: {snapshot.duration_seconds}s"
-            )
-            if profile.engine == EngineType.TAR:
-                log_file = Path(profile.destination_path).expanduser().resolve() / "snapshots" / f"{snapshot.id}.log"
-                summary += f" | Log: {log_file}"
-            if snapshot.error_message:
-                summary += f" | Errore: {snapshot.error_message}"
-
-            end_line = log_event(
-                "INFO" if success else "ERROR",
-                "BackupService._run_backup_job",
-                f"Backup '{snapshot.id}' terminato -> {summary}",
-            )
-            self.db.log(snapshot.id, "INFO" if success else "ERROR", end_line)
-            self.BackupCompleted.emit(snapshot.id, success, summary)
-        except Exception as ex:
-            err_line = log_event(
-                "ERROR",
-                "BackupService._run_backup_job",
-                f"Eccezione non gestita durante il backup '{snapshot_id}': {ex}",
-            )
-            failed_snap = Snapshot(
-                id=snapshot_id,
-                profile_id=profile.id,
-                engine=profile.engine,
-                timestamp=datetime.now(timezone.utc).isoformat(),
-                status=SnapshotStatus.FAILED,
-                error_message=str(ex),
-            )
-            self.db.save_snapshot(failed_snap)
-            self.db.log(snapshot_id, "ERROR", err_line)
-            self.BackupCompleted.emit(snapshot_id, False, str(ex))
-        finally:
-            with self._lock:
-                self._state = BackupState.IDLE
-                self._active_profile_id = ""
-                self._current_engine = None
-                self._current_progress = BackupProgress()
-            self.StatusChanged.emit("IDLE", "In attesa di nuovi comandi.")
+        return self.coordinator.request_stop_daemon(source_channel="D-Bus")
 
 
-def run_daemon() -> None:
-    """Registra `BackupService` sul Session Bus D-Bus ed entra nel ciclo di eventi principale.
+def run_daemon(
+    web_host: Optional[str] = None,
+    web_port: Optional[int] = None,
+    no_web: bool = False,
+) -> None:
+    """Avvia `BackupCoordinator`, il server HTTP/WebSocket integrato e il servizio D-Bus.
 
     # Parametri
-    Nessun parametro richiesto.
+    - `web_host`: Override opzionale dell'host HTTP (default da `daemon.json` o `127.0.0.1`).
+    - `web_port`: Override opzionale della porta TCP HTTP/WS (default da `daemon.json` o `8765`).
+    - `no_web`: Se `True`, disabilita l'avvio del server HTTP/WebSocket integrato.
 
     # Valore di ritorno
     Nessun valore di ritorno.
     """
-    log_event("INFO", "service.run_daemon", "Avvio di Vindex Backup Service...")
+    log_event("INFO", "service.run_daemon", "Avvio di Vindex Backup Service (D-Bus + Web GUI)...")
 
-    bus = SessionMessageBus()
-    service = BackupService()
+    coordinator = BackupCoordinator()
+    web_cfg = load_web_daemon_config()
+    if web_host:
+        web_cfg.host = web_host
+    if web_port is not None:
+        web_cfg.port = int(web_port)
+    if no_web:
+        web_cfg.enabled = False
 
-    bus.publish_object(DBUS_OBJECT_PATH, service)
-    bus.register_service(DBUS_SERVICE_NAME)
+    web_server: Optional[EmbeddedWebServer] = None
+    if web_cfg.enabled:
+        try:
+            web_server = EmbeddedWebServer(coordinator=coordinator, config=web_cfg)
+            web_server.start_in_background()
+        except Exception as ex:
+            log_event(
+                "ERROR",
+                "service.run_daemon",
+                f"Server Web non avviato ({ex}); il demone prosegue con il solo servizio D-Bus.",
+            )
+            web_server = None
 
-    log_event(
-        "INFO",
-        "service.run_daemon",
-        f"Servizio D-Bus Vindex registrato su {DBUS_SERVICE_NAME} ({DBUS_OBJECT_PATH}).",
-    )
+    loop: Optional[EventLoop] = None
+    stop_event = threading.Event()
 
-    loop = EventLoop()
-    service._loop = loop
+    def _schedule_graceful_stop() -> None:
+        """Pianifica l'arresto asincrono di EventLoop D-Bus o dell'attesa headless."""
+        def _stop() -> None:
+            time.sleep(0.25)
+            stop_event.set()
+            if loop is not None:
+                loop.quit()
+
+        threading.Thread(target=_stop, daemon=True).start()
+
+    coordinator.set_stop_callback(_schedule_graceful_stop)
+
+    dbus_registered = False
+    service: Optional[BackupService] = None
     try:
-        loop.run()
+        bus = SessionMessageBus()
+        service = BackupService(coordinator=coordinator)
+        bus.publish_object(DBUS_OBJECT_PATH, service)
+        bus.register_service(DBUS_SERVICE_NAME)
+        dbus_registered = True
+        log_event(
+            "INFO",
+            "service.run_daemon",
+            f"Servizio D-Bus Vindex registrato su {DBUS_SERVICE_NAME} ({DBUS_OBJECT_PATH}).",
+        )
+    except Exception as ex:
+        if web_server is None:
+            log_event(
+                "ERROR",
+                "service.run_daemon",
+                f"Impossibile registrare D-Bus ({ex}) e server Web disabilitato. Arresto demone.",
+            )
+            raise
+        log_event(
+            "WARNING",
+            "service.run_daemon",
+            f"Session Bus D-Bus non disponibile ({ex}); il demone resta attivo in modalità Web-only su "
+            f"http://{web_cfg.host}:{web_server.bound_port}.",
+        )
+
+    try:
+        if dbus_registered and service is not None:
+            loop = EventLoop()
+            service._loop = loop
+            loop.run()
+        else:
+            while not stop_event.is_set():
+                stop_event.wait(timeout=1.0)
     except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        if web_server is not None:
+            web_server.stop()
         log_event("INFO", "service.run_daemon", "Arresto demone Vindex completato.")
 
 
 def main() -> None:
-    """Punto d'ingresso CLI per l'esecuzione diretta del demone Vindex.
+    """Punto d'ingresso CLI per `vindex-daemon` con opzioni di binding HTTP/WebSocket.
 
     # Parametri
-    Nessun parametro richiesto.
+    Nessun parametro richiesto (legge `sys.argv`).
 
     # Valore di ritorno
     Nessun valore di ritorno.
     """
-    run_daemon()
+    parser = argparse.ArgumentParser(
+        prog="vindex-daemon",
+        description="Demone Vindex (servizio D-Bus org.vindex.BackupService + server Web HTTP/WebSocket).",
+    )
+    parser.add_argument(
+        "--web-host",
+        default=None,
+        help="Indirizzo IP di ascolto per la Web GUI (default: 127.0.0.1, oppure 0.0.0.0 per LAN con Argon2id)",
+    )
+    parser.add_argument(
+        "--web-port",
+        type=int,
+        default=None,
+        help="Porta TCP per HTTP REST, WebSocket e Web GUI (default: 8765)",
+    )
+    parser.add_argument(
+        "--no-web",
+        action="store_true",
+        help="Disabilita il server HTTP/WebSocket integrato ed espone solo D-Bus",
+    )
+    args = parser.parse_args()
+    run_daemon(web_host=args.web_host, web_port=args.web_port, no_web=args.no_web)
 
 
 if __name__ == "__main__":

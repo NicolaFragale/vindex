@@ -2,3 +2,4 @@ cli
 core
 daemon
 gui
+i18n

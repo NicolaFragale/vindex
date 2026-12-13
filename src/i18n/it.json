@@ -43,7 +43,13 @@
     "comp_gz": "tar.gz — Compressione Gzip (Rapida, massima compatibilità)",
     "comp_bz2": "tar.bz2 — Compressione Bzip2 (Alta compressione classica)",
     "comp_xz": "tar.xz — Compressione XZ / LZMA2 (Massimo rapporto di compressione)",
-    "comp_zst": "tar.zst — Compressione Zstandard (Ultra-veloce e bilanciata)"
+    "comp_zst": "tar.zst — Compressione Zstandard (Ultra-veloce e bilanciata)",
+    "borg_comp_row": "Compressione BorgBackup",
+    "borg_comp_sub": "Usa 'none' per modelli AI (.gguf/.safetensors), video o archivi già compressi",
+    "borg_comp_auto_lz4": "auto,lz4 — Automatica veloce LZ4 (Predefinita)",
+    "borg_comp_none": "none — Nessuna compressione (Ideale per modelli AI / binari incomprimibili)",
+    "borg_comp_zstd": "zstd — Compressione Zstandard bilanciata",
+    "borg_comp_auto_zstd": "auto,zstd — Automatica Zstandard (Comprime solo dati comprimibili)"
   },
   "sources": {
     "std_title": "2. Directory Standard della Home",
@@ -104,7 +110,8 @@
     "group_desc": "Cartella locale o mount point di un disco esterno in cui salvare archivi e log.",
     "row_title": "Cartella di Destinazione",
     "btn_browse": "Sfoglia...",
-    "dialog_title": "Seleziona Cartella di Destinazione del Backup"
+    "dialog_title": "Seleziona Cartella di Destinazione del Backup",
+    "fs_warning_title": "Avviso Filesystem Destinazione ({fstype})"
   },
   "progress": {
     "group_title": "5. Esecuzione e Stato Avanzamento",
@@ -112,11 +119,13 @@
     "status_starting": "Stato: Backup {engine} in esecuzione...",
     "status_running": "Stato: In esecuzione ({pct}%)",
     "status_success": "Stato: Backup completato con successo",
+    "status_partial": "Stato: Completato con avvisi (vedi dettagli nel log)",
     "status_cancelled": "Stato: Operazione annullata",
     "status_failed": "Stato: Backup terminato con errore",
     "status_waiting": "Stato: In attesa",
     "bar_ready": "Pronto (0%)",
     "bar_completed": "Completato 100%",
+    "bar_partial": "Completato con avvisi",
     "bar_cancelled": "Annullato",
     "bar_error": "Errore",
     "bar_done": "Completato",
@@ -194,5 +203,34 @@
     "restore_err_title": "Errore Ripristino",
     "restore_err_body": "Impossibile completare il ripristino dei file.",
     "generic_err_title": "Errore"
+  },
+  "web": {
+    "theme_tooltip": "Seleziona il tema visivo (@nf/tessera)",
+    "theme_light": "Chiaro (Light)",
+    "theme_corporate": "Corporate Slate",
+    "theme_dark": "Carbon Dark",
+    "theme_ocean": "Ocean Night",
+    "ws_disconnected": "Connessione WebSocket al demone Vindex interrotta. Riconnessione automatica in corso...",
+    "ws_reconnect_btn": "Riconnetti Ora",
+    "profile_new_btn": "Nuovo Profilo...",
+    "profile_delete_btn": "Elimina",
+    "profile_new_title": "Crea Nuovo Profilo di Backup",
+    "profile_id_label": "Identificativo Profilo (ID)",
+    "profile_name_label": "Nome Descrittivo",
+    "folder_picker_current": "Percorso corrente",
+    "folder_picker_up": "Livello Superiore",
+    "folder_picker_home": "Home",
+    "folder_picker_new_dir": "Nuova Cartella",
+    "folder_picker_show_hidden": "Mostra cartelle nascoste (.)",
+    "folder_picker_select": "Seleziona Questa Cartella",
+    "cancel": "Annulla",
+    "close": "Chiudi",
+    "auth_title": "Accesso Protetto a Vindex Web",
+    "auth_subtitle": "Autenticazione Argon2id per accesso da rete locale (LAN)",
+    "auth_username": "Nome Utente",
+    "auth_password": "Password",
+    "auth_login_btn": "Accedi al Demone",
+    "auth_logout_btn": "Esci",
+    "auth_no_pwd_warning": "Nessuna password configurata in daemon.json. Esegui sul server: vindex web set-password"
   }
 }

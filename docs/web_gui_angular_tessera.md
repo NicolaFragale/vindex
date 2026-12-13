@@ -1,6 +1,6 @@
 # Progettazione Architetturale: Web GUI in Angular + `@nf/tessera`
 
-> **Stato Documento:** Progetto Architetturale Esecutivo (Affiancamento Web alla GUI GTK4)  
+> **Stato Documento:** Implementato e Rilasciato in `v0.3.0` (`http://127.0.0.1:8765/`)  
 > **Stack Frontend:** Angular (`>= 19 / 21`, Standalone + Signals) + Design System NovaForgers **`@nf/tessera`** (`/home/nicola/Progetti/NovaForgers/tessera`)  
 > **Stack Backend:** Server HTTP REST + WebSocket leggero (`aiohttp`) integrato direttamente nel processo `vindex-daemon` esistente  
 > **Localizzazione (i18n):** Cataloghi JSON unificati (`src/i18n/it.json`, `src/i18n/en.json`) condivisi tra GTK4 e Angular

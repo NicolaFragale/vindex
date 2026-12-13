@@ -43,7 +43,13 @@
     "comp_gz": "tar.gz — Gzip Compression (Fast, universal compatibility)",
     "comp_bz2": "tar.bz2 — Bzip2 Compression (Classic high compression)",
     "comp_xz": "tar.xz — XZ / LZMA2 Compression (Maximum compression ratio)",
-    "comp_zst": "tar.zst — Zstandard Compression (Ultra-fast and balanced)"
+    "comp_zst": "tar.zst — Zstandard Compression (Ultra-fast and balanced)",
+    "borg_comp_row": "BorgBackup Compression",
+    "borg_comp_sub": "Use 'none' for AI models (.gguf/.safetensors), videos, or already compressed archives",
+    "borg_comp_auto_lz4": "auto,lz4 — Fast automatic LZ4 (Default)",
+    "borg_comp_none": "none — No compression (Ideal for AI models / incompressible binaries)",
+    "borg_comp_zstd": "zstd — Balanced Zstandard compression",
+    "borg_comp_auto_zstd": "auto,zstd — Automatic Zstandard (Compresses only compressible data)"
   },
   "sources": {
     "std_title": "2. Standard Home Directories",
@@ -104,7 +110,8 @@
     "group_desc": "Local folder or external drive mount point where archives and logs will be stored.",
     "row_title": "Destination Folder",
     "btn_browse": "Browse...",
-    "dialog_title": "Select Backup Destination Folder"
+    "dialog_title": "Select Backup Destination Folder",
+    "fs_warning_title": "Destination Filesystem Warning ({fstype})"
   },
   "progress": {
     "group_title": "5. Execution & Progress Status",
@@ -112,11 +119,13 @@
     "status_starting": "Status: {engine} backup running...",
     "status_running": "Status: Running ({pct}%)",
     "status_success": "Status: Backup completed successfully",
+    "status_partial": "Status: Completed with warnings (see log details)",
     "status_cancelled": "Status: Operation cancelled",
     "status_failed": "Status: Backup failed with error",
     "status_waiting": "Status: Idle",
     "bar_ready": "Ready (0%)",
     "bar_completed": "Completed 100%",
+    "bar_partial": "Completed with warnings",
     "bar_cancelled": "Cancelled",
     "bar_error": "Error",
     "bar_done": "Completed",
@@ -194,5 +203,34 @@
     "restore_err_title": "Restore Error",
     "restore_err_body": "Unable to complete file restoration.",
     "generic_err_title": "Error"
+  },
+  "web": {
+    "theme_tooltip": "Select visual theme (@nf/tessera)",
+    "theme_light": "Light",
+    "theme_corporate": "Corporate Slate",
+    "theme_dark": "Carbon Dark",
+    "theme_ocean": "Ocean Night",
+    "ws_disconnected": "WebSocket connection to Vindex daemon lost. Automatic reconnection in progress...",
+    "ws_reconnect_btn": "Reconnect Now",
+    "profile_new_btn": "New Profile...",
+    "profile_delete_btn": "Delete",
+    "profile_new_title": "Create New Backup Profile",
+    "profile_id_label": "Profile Identifier (ID)",
+    "profile_name_label": "Display Name",
+    "folder_picker_current": "Current path",
+    "folder_picker_up": "Parent Folder",
+    "folder_picker_home": "Home",
+    "folder_picker_new_dir": "New Folder",
+    "folder_picker_show_hidden": "Show hidden folders (.)",
+    "folder_picker_select": "Select This Folder",
+    "cancel": "Cancel",
+    "close": "Close",
+    "auth_title": "Protected Vindex Web Access",
+    "auth_subtitle": "Argon2id authentication for Local Area Network (LAN) access",
+    "auth_username": "Username",
+    "auth_password": "Password",
+    "auth_login_btn": "Sign In to Daemon",
+    "auth_logout_btn": "Sign Out",
+    "auth_no_pwd_warning": "No password configured in daemon.json. Run on server: vindex web set-password"
   }
 }

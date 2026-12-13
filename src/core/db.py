@@ -24,7 +24,7 @@ def _strip_tar_suffix(filename: str) -> Optional[str]:
     """Estrae l'identificativo dello snapshot rimuovendo l'estensione `.tar.*`.
 
     # Parametri
-    - `filename`: Nome base del file archivio (es. `"snap-20261209-113000.tar.gz"`).
+    - `filename`: Nome base del file archivio (es. `"thalos-snap-20261209-113000.tar.gz"`).
 
     # Valore di ritorno
     Nome dello snapshot senza estensione se `filename` termina con un suffisso Tar valido,
@@ -414,7 +414,10 @@ class Database:
             return snapshots
 
     def _derive_timestamp_iso(self, snap_id: str, fallback_path: Path) -> str:
-        """Ricava un timestamp ISO-8601 UTC dal nome `snap-YYYYMMDD-HHMMSS` o da `mtime`.
+        """Ricava un timestamp ISO-8601 UTC dal nome dello snapshot o, in alternativa, da `mtime`.
+
+        Riconosce sia il formato classico `snap-YYYYMMDD-HHMMSS` sia quello con prefisso
+        progetto dei backup Tar `<progetto>-snap-YYYYMMDD-HHMMSS` (es. `thalos-snap-20261215-120000`).
 
         # Parametri
         - `snap_id`: Identificativo dello snapshot.
@@ -423,11 +426,10 @@ class Database:
         # Valore di ritorno
         Stringa data/ora ISO-8601 in UTC.
         """
-        if snap_id.startswith("snap-") and len(snap_id) >= 20:
+        match = re.search(r"(?:^|-)snap-(\d{8})-(\d{6})$", snap_id)
+        if match:
             try:
-                raw_date = snap_id[5:13]
-                raw_time = snap_id[14:20]
-                dt = datetime.strptime(f"{raw_date}{raw_time}", "%Y%m%d%H%M%S")
+                dt = datetime.strptime(f"{match.group(1)}{match.group(2)}", "%Y%m%d%H%M%S")
                 return dt.replace(tzinfo=timezone.utc).isoformat()
             except ValueError:
                 pass

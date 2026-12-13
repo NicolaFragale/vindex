@@ -116,7 +116,8 @@ class TarEngine(AbstractBackupEngine):
 
         # Parametri
         - `profile`: Configurazione del profilo con radice, metodo di compressione e regole albero.
-        - `snapshot_id`: Identificativo univoco dello snapshot (es. `"snap-20261209-113000"`).
+        - `snapshot_id`: Identificativo univoco dello snapshot, con prefisso del nome progetto
+          (es. `"thalos-snap-20261209-113000"` -> archivio `thalos-snap-20261209-113000.tar.bz2`).
         - `progress_cb`: Callback opzionale invocata ad ogni avanzamento per aggiornare GUI/D-Bus.
 
         # Valore di ritorno

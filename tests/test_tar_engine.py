@@ -162,6 +162,10 @@ class TestTarEngine(unittest.TestCase):
             self.assertEqual(snaps[0].status, SnapshotStatus.SUCCESS)
             self.assertEqual(snaps[0].engine, EngineType.TAR)
             self.assertEqual(snaps[0].total_files, 1)
+            # Nome snapshot con prefisso progetto: <radice>-snap-YYYYMMDD-HHMMSS
+            self.assertRegex(snaps[0].id, r"^dati_utente-snap-\d{8}-\d{6}$")
+            self.assertTrue(Path(snaps[0].snapshot_ref).name.startswith("dati_utente-snap-"))
+            self.assertTrue(Path(snaps[0].snapshot_ref).name.endswith(".tar.gz"))
 
             restore_target = base / "out_restore"
             ok, r_msg = service.RestoreSnapshot(snaps[0].id, str(restore_target), [])
@@ -177,6 +181,29 @@ class TestTarEngine(unittest.TestCase):
             self.assertIsNotNone(reindexed)
             self.assertEqual(reindexed.engine, EngineType.TAR)
             self.assertEqual(reindexed.total_files, 1)
+            # Il timestamp deve essere ricavato dal nome con prefisso progetto
+            self.assertEqual(reindexed.timestamp[:10].replace("-", ""), snaps[0].id.split("-snap-")[1][:8])
+
+    def test_build_snapshot_id_naming(self) -> None:
+        """Verifica il formato `<progetto>-snap-YYYYMMDD-HHMMSS` per Tar e `snap-...` per rsync/borg."""
+        from datetime import datetime
+        from daemon.coordinator import build_snapshot_id, sanitize_project_name
+
+        when = datetime(2026, 12, 15, 12, 0, 0)
+        tar_prof = Profile(
+            id="t",
+            name="T",
+            engine=EngineType.TAR,
+            source_paths=["/home/nicola/Progetti/NovaForgers/thalos"],
+            options={"tar_compression": "bz2", "tar_root_path": "/home/nicola/Progetti/NovaForgers/thalos"},
+        )
+        self.assertEqual(build_snapshot_id(tar_prof, when), "thalos-snap-20261215-120000")
+
+        rsync_prof = Profile(id="r", name="R", engine=EngineType.RSYNC)
+        self.assertEqual(build_snapshot_id(rsync_prof, when), "snap-20261215-120000")
+
+        self.assertEqual(sanitize_project_name("Mio Progetto!"), "Mio-Progetto")
+        self.assertEqual(sanitize_project_name(""), "")
 
 
 if __name__ == "__main__":

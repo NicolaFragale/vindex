@@ -15,7 +15,7 @@ APP_NAME: str = "vindex"
 APP_DISPLAY_NAME: str = "Vindex"
 
 #: Versione corrente del software Vindex (Semantic Versioning).
-APP_VERSION: str = "0.2.0"
+APP_VERSION: str = "0.3.0"
 
 #: Nomi esatti di directory e file tecnici/build/dipendenze esclusi di default (confronto case-sensitive).
 DEFAULT_EXCLUDED_EXACT_NAMES: FrozenSet[str] = frozenset({

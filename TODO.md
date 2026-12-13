@@ -46,16 +46,21 @@ Elenco dei task completati e delle evoluzioni future pianificate per lo sviluppo
 ---
 
 ## 🧪 Fase 7: Testing & Validazione (Completata)
-- [x] Suite automatica `unittest` (16 test su modelli, DB, `RsyncEngine`, `TarTreeSelection`, `TarEngine` multi-formato e demone D-Bus).
+- [x] Suite automatica `unittest` (21 test su modelli, DB, `RsyncEngine`, `TarTreeSelection`, `TarEngine` multi-formato, `I18nManager`, demone D-Bus, server Web REST/WebSocket e autenticazione Argon2id).
 
 ---
 
-## 🚀 Fase 8: Porting Web Angular + `@nf/tessera` ed Evoluzioni Future
-- [x] Supporto localizzazione multilingua (`it`, `en`) nella GUI GTK4 con cataloghi JSON condivisi (`src/i18n/`) e cambio lingua a caldo nell'HeaderBar.
+## 🚀 Fase 8: Porting Web Angular + `@nf/tessera` (Completata) ed Evoluzioni Future
+- [x] Supporto localizzazione multilingua (`it`, `en`) condivisa (`src/i18n/`) con cambio lingua a caldo sia in GTK4 sia nella Web GUI Angular.
 - [x] Progettazione architetturale completa della Web GUI in **Angular + `@nf/tessera`** con server HTTP REST + WebSocket integrato nel demone (`docs/web_gui_angular_tessera.md`).
-- [ ] **Fase W1:** Estrazione `BackupCoordinator` e implementazione server HTTP REST + WebSocket (`aiohttp`) nel processo `vindex-daemon`.
-- [ ] **Fase W2:** Bootstrap workspace `web/` in Angular + `@nf/tessera`, servizi Signals (`VindexApiService`, `VindexWsService`, `VindexI18nService`) e layout `<tsr-adw-shell>`.
-- [ ] **Fase W3:** Implementazione scheda Web *Backup & Sorgenti* e componente albero selettivo lazy `<vindex-tar-tree>`.
-- [ ] **Fase W4:** Implementazione scheda Web *Ripristino Snapshot*, visualizzatore report `.log`, autenticazione Argon2 per accesso LAN e distribuzione statica da `vindex-daemon`.
+- [x] **Fase W1:** Estrazione `BackupCoordinator` (`src/daemon/coordinator.py`) e implementazione server HTTP REST + WebSocket (`aiohttp`, `src/daemon/web_server.py`) nel processo `vindex-daemon` (`http://127.0.0.1:8765`).
+- [x] **Fase W2:** Bootstrap workspace `web/` in Angular 21 + `@nf/tessera`, servizi Signals (`VindexApiService`, `VindexWsService`, `VindexI18nService`) e layout `<tsr-adw-shell>` con 4 temi runtime.
+- [x] **Fase W3:** Implementazione scheda Web *Backup & Sorgenti*, selettore cartelle server-side `<vindex-folder-picker-dialog>` e componente albero selettivo lazy `<vindex-tar-tree>`.
+- [x] **Fase W4:** Implementazione scheda Web *Ripristino Snapshot*, visualizzatore report `.log` (`<vindex-log-viewer-dialog>`), autenticazione Argon2id (`src/daemon/web_auth.py` + `<tsr-auth-layout>`) per accesso LAN e distribuzione statica da `vindex-daemon`.
 - [ ] Pianificazione automatica ricorrente tramite timer `systemd --user` (`vindex-backup@.timer`).
 - [ ] Politiche di retention e pulizia automatica (pruning) degli snapshot più vecchi per profilo.
+- [ ] **Strategie di Backup Automatico Multi-Intervallo (GFS — Giornaliero / Settimanale / Mensile) e Cloud di Default:**
+  - Progettare e implementare strategie di backup automatico con rotazione multi-livello: **giornaliero** (ogni giorno), **settimanale** (1 volta a settimana per la settimana) e **mensile** (1 volta al mese per le 4 settimane).
+  - Studiare la letteratura tecnica sulle strategie di rotazione e retention (es. *Grandfather-Father-Son / GFS*, *Tower of Hanoi*, politiche `borg prune --keep-daily/weekly/monthly`) per definire la migliore architettura del demone e degli intervalli temporali.
+  - Condizionare l'esecuzione e la retention allo **spazio disco/cloud disponibile** (controllo preventivo quota/spazio libero e pruning automatico intelligente prima/dopo il backup).
+  - Configurare come destinazioni predefinite di questi backup automatici il salvataggio su **Google Drive** e/o **Dropbox** (es. tramite integrazione `rclone` / provider cloud nativi con gestione credenziali sicura).
